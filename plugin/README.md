@@ -14,7 +14,7 @@ Multi-agent team orchestration for Claude Code. Spawn Claude + Codex + Gemini ag
 npm install -g @openai/codex
 
 # Install Gemini CLI
-npm install -g @anthropic/gemini-cli
+npm install -g @google/gemini-cli
 
 # Install agent-teams CLI — DAG analysis only
 cargo install --path /path/to/agent-teams --features cli
