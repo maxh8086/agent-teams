@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Validate `team` and `agent` names in `MemoryManager::save`, `load` and `delete`,
+  so path separators and `..` cannot escape the memory directory (audit finding, HIGH).
+- Bump the crate and plugin versions to 0.5.0.
+
 ## 0.4.0
 
 - Codex delegation hint now uses the current `codex exec` flags (`-s danger-full-access`).
