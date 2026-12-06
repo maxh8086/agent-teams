@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Port the council MCP server into the crate (`agent_teams::council`) with the
+  `agent_teams_mcp` binary. Tools: `codex_critique`, `codex_task`,
+  `antigravity_critique`, `antigravity_task`, `council_review`.
+  Codex runs `codex exec` with the prompt on stdin; Antigravity runs `agy` in print mode.
+- Bump the crate and plugin versions to 0.3.0.
+
 ## 0.2.0
 
 - Add an Antigravity backend (`BackendType::Antigravity`) that runs the `agy` CLI in
