@@ -86,7 +86,7 @@ The Codex CLI evolved from `-q` (quiet) flag to a subcommand architecture:
 
 ```bash
 # WRONG (old/invalid)
-codex -q "PROMPT" --approval-mode full-auto
+codex exec -s danger-full-access "PROMPT"
 
 # CORRECT
 codex exec "PROMPT"              # Non-interactive execution
