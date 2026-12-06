@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Codex delegation hint now uses the current `codex exec` flags (`-s danger-full-access`).
+  Approval stays non-interactive (exec never prompts); the sandbox is off, as before.
+- Bump the crate and plugin versions to 0.4.0.
+
 ## 0.3.0
 
 - Port the council MCP server into the crate (`agent_teams::council`) with the

@@ -173,7 +173,7 @@ impl CliDelegation {
     fn default_usage_hint(&self) -> String {
         match &self.tool {
             CliTool::Codex => {
-                "codex -q \"YOUR_PROMPT\" --approval-mode full-auto".to_string()
+                "codex exec -s danger-full-access \"YOUR_PROMPT\"".to_string()
             }
             CliTool::Gemini => {
                 let model_flag = self
@@ -230,8 +230,8 @@ mod tests {
         let prompt = d.to_prompt_instructions();
 
         assert!(prompt.contains("## CLI Delegation: Codex"));
-        assert!(prompt.contains("codex -q"));
-        assert!(prompt.contains("--approval-mode full-auto"));
+        assert!(prompt.contains("codex exec"));
+        assert!(prompt.contains("-s danger-full-access"));
         assert!(prompt.contains("code generation"));
     }
 
