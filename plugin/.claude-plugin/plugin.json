@@ -1,6 +1,6 @@
 {
   "name": "agent-teams",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Multi-agent team orchestration for Claude Code. Spawn Claude + Codex + Gemini agents using slash commands.",
   "author": { "name": "ZhangHanDong" },
   "repository": "https://github.com/ZhangHanDong/agent-teams",

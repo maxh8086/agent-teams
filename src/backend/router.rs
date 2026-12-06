@@ -219,6 +219,12 @@ impl BackendCapability {
             cost_tier: 1,     // cheapest for simple tasks
             latency_tier: 3,  // CLI startup overhead
         });
+        map.insert(BackendType::Antigravity, BackendCapability {
+            multi_turn: false, // one-shot `agy -p` process per turn
+            streaming: true,
+            cost_tier: 1,
+            latency_tier: 3,  // CLI startup overhead
+        });
         map
     }
 }
