@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -73,6 +73,10 @@ impl AntigravityBackend {
             args.push(model.into());
         }
 
+        // JSON output carries the response text plus per-call token usage.
+        args.push("--output-format".into());
+        args.push("json".into());
+
         let prompt = if system_prompt.is_empty() {
             input.to_string()
         } else {
@@ -84,6 +88,75 @@ impl AntigravityBackend {
 
         args
     }
+}
+
+/// Token usage reported by `agy --output-format json` for one call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgyUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub thinking_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub total_tokens: u64,
+}
+
+/// One parsed `agy --output-format json` result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgyResult {
+    pub conversation_id: String,
+    pub response: String,
+    pub duration_seconds: f64,
+    /// `None` when `agy` did not report usage for the call.
+    pub usage: Option<AgyUsage>,
+}
+
+/// Parse the JSON document printed by `agy --output-format json`.
+///
+/// Returns an error when the output is not JSON or when `status` is not `SUCCESS`.
+pub fn parse_agy_json(raw: &str) -> std::result::Result<AgyResult, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(raw.trim()).map_err(|e| format!("agy output is not JSON: {e}"))?;
+
+    let status = value
+        .get("status")
+        .and_then(|s| s.as_str())
+        .unwrap_or("UNKNOWN");
+    let response = value
+        .get("response")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .trim_end()
+        .to_string();
+    if status != "SUCCESS" {
+        return Err(format!("agy status {status}: {response}"));
+    }
+
+    let conversation_id = value
+        .get("conversation_id")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let duration_seconds = value
+        .get("duration_seconds")
+        .and_then(|d| d.as_f64())
+        .unwrap_or(0.0);
+    let usage = value.get("usage").map(|u| {
+        let field = |key: &str| u.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
+        AgyUsage {
+            input_tokens: field("input_tokens"),
+            output_tokens: field("output_tokens"),
+            thinking_tokens: field("thinking_tokens"),
+            cache_read_tokens: field("cache_read_tokens"),
+            total_tokens: field("total_tokens"),
+        }
+    });
+
+    Ok(AgyResult {
+        conversation_id,
+        response,
+        duration_seconds,
+        usage,
+    })
 }
 
 #[async_trait]
@@ -280,54 +353,70 @@ async fn spawn_agy_process(
     let reader_name = agent_name.to_string();
     let reader_tx = output_tx;
 
+    // `agy --output-format json` prints one JSON document per turn, so the whole
+    // stdout is read, parsed, and then emitted as one delta plus TurnComplete.
     let reader_handle = tokio::spawn(async move {
         debug!(agent = %reader_name, "Antigravity reader task started");
-        let mut reader = BufReader::new(stdout);
-        let mut line_buf = String::new();
+        let mut stdout = stdout;
+        let mut raw = String::new();
+        let read = stdout.read_to_string(&mut raw).await;
 
-        loop {
-            if !reader_alive.load(Ordering::Relaxed) {
-                break;
+        if !reader_alive.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Err(e) = read {
+            warn!(agent = %reader_name, error = %e, "Error reading agy stdout");
+            let _ = send_agent_output(
+                &reader_tx,
+                AgentOutput::Error(format!("Read error: {e}")),
+                &reader_alive,
+                &reader_name,
+            )
+            .await;
+            return;
+        }
+
+        match parse_agy_json(&raw) {
+            Ok(result) => {
+                if let Some(usage) = &result.usage {
+                    info!(
+                        agent = %reader_name,
+                        conversation_id = %result.conversation_id,
+                        input_tokens = usage.input_tokens,
+                        output_tokens = usage.output_tokens,
+                        thinking_tokens = usage.thinking_tokens,
+                        cache_read_tokens = usage.cache_read_tokens,
+                        total_tokens = usage.total_tokens,
+                        duration_seconds = result.duration_seconds,
+                        "Antigravity turn usage"
+                    );
+                }
+                if !result.response.is_empty() {
+                    let _ = send_agent_output(
+                        &reader_tx,
+                        AgentOutput::Delta(result.response),
+                        &reader_alive,
+                        &reader_name,
+                    )
+                    .await;
+                }
+                let _ = send_agent_output(
+                    &reader_tx,
+                    AgentOutput::TurnComplete,
+                    &reader_alive,
+                    &reader_name,
+                )
+                .await;
             }
-            line_buf.clear();
-            match reader.read_line(&mut line_buf).await {
-                Ok(0) => {
-                    debug!(agent = %reader_name, "Antigravity stdout EOF");
-                    let _ = send_agent_output(
-                        &reader_tx,
-                        AgentOutput::TurnComplete,
-                        &reader_alive,
-                        &reader_name,
-                    )
-                    .await;
-                    break;
-                }
-                Ok(_) => {
-                    let text = line_buf.trim_end_matches('\n').to_string();
-                    if !text.is_empty()
-                        && send_agent_output(
-                            &reader_tx,
-                            AgentOutput::Delta(text),
-                            &reader_alive,
-                            &reader_name,
-                        )
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    warn!(agent = %reader_name, error = %e, "Error reading agy stdout");
-                    let _ = send_agent_output(
-                        &reader_tx,
-                        AgentOutput::Error(format!("Read error: {e}")),
-                        &reader_alive,
-                        &reader_name,
-                    )
-                    .await;
-                    break;
-                }
+            Err(reason) => {
+                warn!(agent = %reader_name, reason = %reason, "Antigravity turn failed");
+                let _ = send_agent_output(
+                    &reader_tx,
+                    AgentOutput::Error(reason),
+                    &reader_alive,
+                    &reader_name,
+                )
+                .await;
             }
         }
         debug!(agent = %reader_name, "Antigravity reader task stopped");
@@ -394,5 +483,51 @@ mod tests {
     #[test]
     fn test_backend_type_display() {
         assert_eq!(BackendType::Antigravity.to_string(), "antigravity");
+    }
+
+    #[test]
+    fn test_build_args_request_json_output() {
+        let config = SpawnConfig::new("worker", "");
+        let args = AntigravityBackend::build_args(&config, "", "hi");
+        let pos = args.iter().position(|a| a == "--output-format").expect("--output-format present");
+        assert_eq!(args[pos + 1], "json");
+    }
+
+    const SAMPLE: &str = r#"{"conversation_id":"789af530","status":"SUCCESS","response":"OK\n","duration_seconds":11.7,"num_turns":1,"usage":{"input_tokens":19359,"output_tokens":933,"thinking_tokens":931,"cache_read_tokens":0,"total_tokens":20292}}"#;
+
+    #[test]
+    fn test_parse_agy_json_success_with_usage() {
+        let result = parse_agy_json(SAMPLE).expect("parses");
+        assert_eq!(result.conversation_id, "789af530");
+        assert_eq!(result.response, "OK");
+        assert!((result.duration_seconds - 11.7).abs() < 1e-9);
+        let usage = result.usage.expect("usage present");
+        assert_eq!(usage.input_tokens, 19359);
+        assert_eq!(usage.output_tokens, 933);
+        assert_eq!(usage.thinking_tokens, 931);
+        assert_eq!(usage.cache_read_tokens, 0);
+        assert_eq!(usage.total_tokens, 20292);
+    }
+
+    #[test]
+    fn test_parse_agy_json_without_usage() {
+        let raw = r#"{"status":"SUCCESS","response":"hello"}"#;
+        let result = parse_agy_json(raw).expect("parses");
+        assert_eq!(result.response, "hello");
+        assert!(result.usage.is_none());
+    }
+
+    #[test]
+    fn test_parse_agy_json_non_success_is_error() {
+        let raw = r#"{"status":"FAILED","response":"quota exceeded"}"#;
+        let err = parse_agy_json(raw).unwrap_err();
+        assert!(err.contains("FAILED"));
+        assert!(err.contains("quota exceeded"));
+    }
+
+    #[test]
+    fn test_parse_agy_json_rejects_plain_text() {
+        let err = parse_agy_json("OK").unwrap_err();
+        assert!(err.contains("not JSON"));
     }
 }

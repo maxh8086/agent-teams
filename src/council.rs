@@ -190,12 +190,21 @@ pub fn antigravity_run(prompt: &str, cwd: &Path, mode: &str) -> Result<String, C
             tail(&output.stderr, 2000)
         )));
     }
-    Ok(output.stdout.trim().to_string())
+    let parsed = crate::backend::antigravity::parse_agy_json(&output.stdout)
+        .map_err(CouncilError)?;
+    Ok(parsed.response)
 }
 
-/// Arguments for one `agy` print-mode call.
+/// Arguments for one `agy` print-mode call. JSON output carries the response text and
+/// per-call token usage.
 pub fn antigravity_args(prompt: &str, mode: &str) -> Vec<String> {
-    vec!["--mode".into(), mode.into(), format!("-p={prompt}")]
+    vec![
+        "--mode".into(),
+        mode.into(),
+        "--output-format".into(),
+        "json".into(),
+        format!("-p={prompt}"),
+    ]
 }
 
 fn rand_suffix() -> u128 {
@@ -404,7 +413,10 @@ mod tests {
     #[test]
     fn antigravity_args_use_mode_and_inline_prompt() {
         let args = antigravity_args("review this", "plan");
-        assert_eq!(args, vec!["--mode", "plan", "-p=review this"]);
+        assert_eq!(
+            args,
+            vec!["--mode", "plan", "--output-format", "json", "-p=review this"]
+        );
     }
 
     #[test]
