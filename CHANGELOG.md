@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Antigravity backend and council critics now call `agy --output-format json`. The
+  response text comes from the JSON; the backend emits it as one message per turn.
+- Per-call usage (input, output, thinking, cache-read, total tokens, duration) is parsed
+  by `parse_agy_json` and logged on each turn. Usage is not persisted yet.
+- Bump the crate and plugin versions to 0.7.0.
+
 ## 0.6.0
 
 - Fix the Gemini CLI install command in the plugin README: npm package `@google/gemini-cli`.
