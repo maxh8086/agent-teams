@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::util::atomic_write::atomic_write_json;
 use crate::util::file_lock::FileLock;
+use crate::util::validate_name;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -191,6 +192,8 @@ impl MemoryManager {
 
     /// Save a conversation memory to disk (atomic write with file lock).
     pub fn save(&self, team: &str, agent: &str, memory: &ConversationMemory) -> Result<()> {
+        validate_name(team)?;
+        validate_name(agent)?;
         let dir = self.memory_dir(team);
         std::fs::create_dir_all(&dir)?;
 
@@ -204,6 +207,8 @@ impl MemoryManager {
 
     /// Load a conversation memory from disk. Returns `None` if not found.
     pub fn load(&self, team: &str, agent: &str) -> Result<Option<ConversationMemory>> {
+        validate_name(team)?;
+        validate_name(agent)?;
         let path = self.memory_path(team, agent);
         if !path.exists() {
             return Ok(None);
@@ -228,6 +233,8 @@ impl MemoryManager {
 
     /// Delete a conversation memory from disk.
     pub fn delete(&self, team: &str, agent: &str) -> Result<()> {
+        validate_name(team)?;
+        validate_name(agent)?;
         let path = self.memory_path(team, agent);
         if path.exists() {
             let dir = self.memory_dir(team);
@@ -367,5 +374,40 @@ mod tests {
 
         let result = mgr.load("no-team", "no-agent").unwrap();
         assert!(result.is_none());
+    }
+}
+
+#[cfg(test)]
+mod name_validation_tests {
+    use super::*;
+
+    fn manager() -> MemoryManager {
+        MemoryManager::new(std::env::temp_dir().join("agent-teams-memory-name-validation"))
+    }
+
+    fn memory() -> ConversationMemory {
+        ConversationMemory::new(MemoryConfig::default())
+    }
+
+    #[test]
+    fn save_rejects_path_traversal_team() {
+        let err = manager().save("../escape", "agent", &memory());
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn save_rejects_path_traversal_agent() {
+        let err = manager().save("team", "../../escape", &memory());
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn load_rejects_invalid_agent() {
+        assert!(manager().load("team", "a/b").is_err());
+    }
+
+    #[test]
+    fn delete_rejects_invalid_team() {
+        assert!(manager().delete("..", "agent").is_err());
     }
 }
