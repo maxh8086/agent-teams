@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.2.0
+
+- Add an Antigravity backend (`BackendType::Antigravity`) that runs the `agy` CLI in
+  one-shot print mode. Critics use `--mode plan`; tasks use `--mode accept-edits`.
+  The prompt is passed as an argument because `agy` does not read it from stdin.
+- Register the backend in the capability router (one-shot, cost tier 1).
+- Add a root `.claude-plugin/plugin.json` so the repository installs as a plugin.
+- Bump the crate and plugin versions to 0.2.0.
+- Tests: 196 unit tests and the integration suites pass; 2 tests are ignored.
+
+## 0.1.0
+
+- Imported from the crates.io release of `agent-teams` 0.1.0 by ZhangHanDong (MIT).

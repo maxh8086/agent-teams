@@ -3,6 +3,7 @@
 //! Provides [`AgentBackend`] (factory trait) and [`AgentSession`] (per-agent handle trait)
 //! with concrete implementations for Claude Code (`cc-sdk`) and Codex (JSON-RPC subprocess).
 
+pub mod antigravity;
 pub mod claude_code;
 pub mod codex;
 pub mod codex_protocol;
@@ -33,6 +34,8 @@ pub enum BackendType {
     Codex,
     /// Google Gemini via one-shot CLI subprocess.
     GeminiCli,
+    /// Google Antigravity via one-shot `agy` CLI subprocess.
+    Antigravity,
 }
 
 impl std::fmt::Display for BackendType {
@@ -41,6 +44,7 @@ impl std::fmt::Display for BackendType {
             BackendType::ClaudeCode => write!(f, "claude-code"),
             BackendType::Codex => write!(f, "codex"),
             BackendType::GeminiCli => write!(f, "gemini-cli"),
+            BackendType::Antigravity => write!(f, "antigravity"),
         }
     }
 }
@@ -53,6 +57,7 @@ impl std::str::FromStr for BackendType {
             "claude-code" => Ok(BackendType::ClaudeCode),
             "codex" => Ok(BackendType::Codex),
             "gemini-cli" => Ok(BackendType::GeminiCli),
+            "antigravity" => Ok(BackendType::Antigravity),
             other => Err(format!("unknown backend type: {other}")),
         }
     }
