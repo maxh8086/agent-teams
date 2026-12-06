@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Fix the Gemini CLI install command in the plugin README: npm package `@google/gemini-cli`.
+- Bump the crate and plugin versions to 0.6.0.
+
 ## 0.5.0
 
 - Validate `team` and `agent` names in `MemoryManager::save`, `load` and `delete`,
