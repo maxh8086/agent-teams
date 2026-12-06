@@ -1,6 +1,6 @@
 {
   "name": "agent-teams",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Multi-agent team orchestration for Claude Code with Claude, Codex, Gemini and Antigravity (agy) agents. Fork of agent-teams 0.1.0 by ZhangHanDong.",
   "author": { "name": "maxh8086" },
   "repository": "https://github.com/maxh8086/agent-teams",

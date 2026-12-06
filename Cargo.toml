@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.85"
 name = "agent-teams"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["ZhangHanDong"]
 build = false
 autolib = false
@@ -65,6 +65,10 @@ path = "src/lib.rs"
 name = "agent-teams"
 path = "src/bin/agent_teams.rs"
 required-features = ["cli"]
+
+[[bin]]
+name = "agent_teams_mcp"
+path = "src/bin/agent_teams_mcp.rs"
 
 [[example]]
 name = "article_writer"
