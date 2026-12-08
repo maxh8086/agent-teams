@@ -1,0 +1,5 @@
+{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"cwd":"C:/work/demo","model":"gpt-test"}}
+{"timestamp":"2026-01-01T00:01:00Z","type":"event_msg","payload":{"type":"event_msg","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":10,"reasoning_output_tokens":4}}}}
+{"timestamp":"2026-01-01T00:02:00Z","type":"event_msg","payload":{"type":"event_msg","info":{"total_token_usage":{"input_tokens":125,"cached_input_tokens":25,"output_tokens":15,"reasoning_output_tokens":8}}}}
+{"timestamp":"2026-01-01T00:03:00Z","type":"event_msg","payload":{"type":"event_msg","info":{"total_token_usage":{"input_tokens":3,"cached_input_tokens":2,"output_tokens":1,"reasoning_output_tokens":1}}}}
+not json

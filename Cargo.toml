@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.85"
 name = "agent-teams"
-version = "0.7.0"
+version = "0.8.0"
 authors = ["ZhangHanDong"]
 build = false
 autolib = false
@@ -190,6 +190,9 @@ version = "3"
 
 [dependencies.thiserror]
 version = "2"
+
+[dependencies.zstd]
+version = "0.13"
 
 [dependencies.tokio]
 version = "1"

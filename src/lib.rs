@@ -18,6 +18,7 @@ pub mod consensus;
 pub mod memory;
 
 pub mod backend;
+pub mod usage;
 pub mod council;
 pub mod orchestrator;
 
