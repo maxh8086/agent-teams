@@ -19,7 +19,7 @@ pub mod memory;
 
 pub mod backend;
 pub mod usage;
-pub mod council;
+pub mod agent_teams;
 pub mod orchestrator;
 
 #[cfg(feature = "dashboard")]

@@ -1,9 +1,9 @@
-//! Council MCP server: an MCP stdio server that wraps the Codex CLI and the Antigravity
+//! Agent Teams MCP server: an MCP stdio server that wraps the Codex CLI and the Antigravity
 //! (`agy`) CLI. Tools: `codex_critique`, `codex_task`, `antigravity_critique`,
-//! `antigravity_task`, `council_review`.
+//! `antigravity_task`, `agent_teams_review`.
 //!
 //! Config (environment):
-//! - `COUNCIL_TIMEOUT`: seconds per CLI call (default 900).
+//! - `AGENT_TEAMS_TIMEOUT`: seconds per CLI call (default 900).
 
 use serde_json::{Value, json};
 use crate::usage::{self, GroupBy, Limits, ReadOutcome, Source};
@@ -23,17 +23,17 @@ Do not modify any files.\n\n";
 
 /// Error returned to the MCP client as a tool error.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CouncilError(pub String);
+pub struct AgentTeamsError(pub String);
 
-impl std::fmt::Display for CouncilError {
+impl std::fmt::Display for AgentTeamsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-/// Seconds allowed per CLI call, from `COUNCIL_TIMEOUT` (default 900).
+/// Seconds allowed per CLI call, from `AGENT_TEAMS_TIMEOUT` (default 900).
 pub fn timeout() -> Duration {
-    let secs = std::env::var("COUNCIL_TIMEOUT")
+    let secs = std::env::var("AGENT_TEAMS_TIMEOUT")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(900);
@@ -49,8 +49,8 @@ pub struct CliOutput {
 }
 
 /// Find an executable on PATH (honours PATHEXT, so `codex` finds `codex.cmd`).
-pub fn resolve(exe: &str) -> Result<PathBuf, CouncilError> {
-    which::which(exe).map_err(|_| CouncilError(format!("'{exe}' not found on PATH")))
+pub fn resolve(exe: &str) -> Result<PathBuf, AgentTeamsError> {
+    which::which(exe).map_err(|_| AgentTeamsError(format!("'{exe}' not found on PATH")))
 }
 
 /// Run `program` with `args` in `cwd`, optionally piping `stdin_text`, and wait up to
@@ -62,7 +62,7 @@ pub fn run_cli(
     stdin_text: Option<&str>,
     cwd: &Path,
     limit: Duration,
-) -> Result<CliOutput, CouncilError> {
+) -> Result<CliOutput, AgentTeamsError> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
@@ -76,7 +76,7 @@ pub fn run_cli(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| CouncilError(format!("failed to start {}: {e}", program.display())))?;
+        .map_err(|e| AgentTeamsError(format!("failed to start {}: {e}", program.display())))?;
 
     if let Some(text) = stdin_text {
         if let Some(mut stdin) = child.stdin.take() {
@@ -105,12 +105,12 @@ pub fn run_cli(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
-            Err(e) => return Err(CouncilError(format!("waiting on child failed: {e}"))),
+            Err(e) => return Err(AgentTeamsError(format!("waiting on child failed: {e}"))),
         }
         if start.elapsed() >= limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(CouncilError(format!(
+            return Err(AgentTeamsError(format!(
                 "timed out after {}s",
                 limit.as_secs()
             )));
@@ -137,15 +137,15 @@ fn tail(text: &str, max: usize) -> &str {
 }
 
 /// Codex: `codex exec` with the prompt on stdin and the last message written to a file.
-pub fn codex_run(prompt: &str, cwd: &Path, sandbox: &str) -> Result<String, CouncilError> {
+pub fn codex_run(prompt: &str, cwd: &Path, sandbox: &str) -> Result<String, AgentTeamsError> {
     let codex = resolve("codex")?;
     let out_dir = std::env::temp_dir().join(format!(
-        "council-codex-{}-{}",
+        "agent-teams-codex-{}-{}",
         std::process::id(),
         Instant::now().elapsed().as_nanos() ^ rand_suffix()
     ));
     std::fs::create_dir_all(&out_dir)
-        .map_err(|e| CouncilError(format!("cannot create temp dir: {e}")))?;
+        .map_err(|e| AgentTeamsError(format!("cannot create temp dir: {e}")))?;
     let out_file = out_dir.join("last.txt");
 
     let args = codex_args(cwd, sandbox, &out_file);
@@ -157,7 +157,7 @@ pub fn codex_run(prompt: &str, cwd: &Path, sandbox: &str) -> Result<String, Coun
     let output = result?;
     let text = written.trim();
     if output.code != Some(0) && text.is_empty() {
-        return Err(CouncilError(format!(
+        return Err(AgentTeamsError(format!(
             "codex exited {:?}: {}",
             output.code,
             tail(&output.stderr, 2000)
@@ -187,19 +187,19 @@ pub fn codex_args(cwd: &Path, sandbox: &str, out_file: &Path) -> Vec<String> {
 
 /// Antigravity: `agy` in print mode. `mode` is `plan` (read-only) or `accept-edits`.
 /// The prompt is passed as `-p=<prompt>` because `agy` does not read stdin.
-pub fn antigravity_run(prompt: &str, cwd: &Path, mode: &str) -> Result<String, CouncilError> {
+pub fn antigravity_run(prompt: &str, cwd: &Path, mode: &str) -> Result<String, AgentTeamsError> {
     let agy = resolve("agy")?;
     let args = antigravity_args(prompt, mode);
     let output = run_cli(&agy, &args, None, cwd, timeout())?;
     if output.code != Some(0) {
-        return Err(CouncilError(format!(
+        return Err(AgentTeamsError(format!(
             "agy exited {:?}: {}",
             output.code,
             tail(&output.stderr, 2000)
         )));
     }
     let parsed =
-        crate::backend::antigravity::parse_agy_json(&output.stdout).map_err(CouncilError)?;
+        crate::backend::antigravity::parse_agy_json(&output.stdout).map_err(AgentTeamsError)?;
     if let Some(usage) = &parsed.usage {
         crate::usage::agy::record_call(
             &parsed.conversation_id,
@@ -230,10 +230,10 @@ fn rand_suffix() -> u128 {
         .unwrap_or(0)
 }
 
-fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, CouncilError> {
+fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, AgentTeamsError> {
     args.get(key)
         .and_then(Value::as_str)
-        .ok_or_else(|| CouncilError(format!("missing argument: {key}")))
+        .ok_or_else(|| AgentTeamsError(format!("missing argument: {key}")))
 }
 
 fn text_result(text: impl Into<String>, is_error: bool) -> Value {
@@ -277,7 +277,7 @@ pub fn tool_list() -> Value {
         { "name": "antigravity_task",
           "description": "Have Antigravity CLI (agy) carry out a task in cwd with accept-edits mode. Use a git worktree for cwd.",
           "inputSchema": task_schema },
-        { "name": "council_review",
+        { "name": "agent_teams_review",
           "description": "Send the same material to Codex and Antigravity critics in parallel; returns both reviews.",
           "inputSchema": material_schema("What to review (diff, plan, spec, code).") },
         { "name": "usage_report",
@@ -297,11 +297,11 @@ pub fn tool_list() -> Value {
 pub fn call_tool(name: &str, args: &Value) -> Value {
     match call_tool_inner(name, args) {
         Ok(text) => text_result(text, false),
-        Err(CouncilError(msg)) => text_result(format!("Error: {msg}"), true),
+        Err(AgentTeamsError(msg)) => text_result(format!("Error: {msg}"), true),
     }
 }
 
-fn call_tool_inner(name: &str, args: &Value) -> Result<String, CouncilError> {
+fn call_tool_inner(name: &str, args: &Value) -> Result<String, AgentTeamsError> {
     match name {
         "codex_critique" => {
             let material = str_arg(args, "material")?;
@@ -323,7 +323,7 @@ fn call_tool_inner(name: &str, args: &Value) -> Result<String, CouncilError> {
             let cwd = PathBuf::from(str_arg(args, "cwd")?);
             antigravity_run(task, &cwd, "accept-edits")
         }
-        "council_review" => {
+        "agent_teams_review" => {
             let material = str_arg(args, "material")?;
             let cwd = PathBuf::from(str_arg(args, "cwd")?);
             let prompt = format!("{CRITIC_PREFIX}{material}");
@@ -332,12 +332,12 @@ fn call_tool_inner(name: &str, args: &Value) -> Result<String, CouncilError> {
                 let a = s.spawn(|| antigravity_run(&prompt, &cwd, "plan"));
                 (
                     c.join()
-                        .unwrap_or_else(|_| Err(CouncilError("codex thread panicked".into()))),
+                        .unwrap_or_else(|_| Err(AgentTeamsError("codex thread panicked".into()))),
                     a.join()
-                        .unwrap_or_else(|_| Err(CouncilError("agy thread panicked".into()))),
+                        .unwrap_or_else(|_| Err(AgentTeamsError("agy thread panicked".into()))),
                 )
             });
-            let section = |label: &str, r: Result<String, CouncilError>| match r {
+            let section = |label: &str, r: Result<String, AgentTeamsError>| match r {
                 Ok(text) => format!("## {label}\n{text}"),
                 Err(e) => format!("## {label}\n[unavailable] {e}"),
             };
@@ -348,7 +348,7 @@ fn call_tool_inner(name: &str, args: &Value) -> Result<String, CouncilError> {
             ))
         }
         "usage_report" => usage_report(args),
-        other => Err(CouncilError(format!("unknown tool: {other}"))),
+        other => Err(AgentTeamsError(format!("unknown tool: {other}"))),
     }
 }
 
@@ -369,32 +369,32 @@ impl UsageRoots {
     }
 }
 
-fn usage_report(args: &Value) -> Result<String, CouncilError> {
+fn usage_report(args: &Value) -> Result<String, AgentTeamsError> {
     usage_report_with_roots(args, &UsageRoots::home_defaults())
 }
 
-pub fn usage_report_with_roots(args: &Value, roots: &UsageRoots) -> Result<String, CouncilError> {
-    let optional_string = |key: &str| -> Result<Option<&str>, CouncilError> {
+pub fn usage_report_with_roots(args: &Value, roots: &UsageRoots) -> Result<String, AgentTeamsError> {
+    let optional_string = |key: &str| -> Result<Option<&str>, AgentTeamsError> {
         match args.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(v)) => Ok(Some(v.as_str())),
-            _ => Err(CouncilError(format!("{key} must be a string"))),
+            _ => Err(AgentTeamsError(format!("{key} must be a string"))),
         }
     };
     let since = optional_string("since")?;
     let until = optional_string("until")?;
-    let parsed_range = usage::parse_range(since, until).map_err(CouncilError)?;
+    let parsed_range = usage::parse_range(since, until).map_err(AgentTeamsError)?;
     let since_text = since.map(str::to_owned).unwrap_or_else(|| parsed_range.0.format("%Y-%m-%d").to_string());
     let until_text = until.map(str::to_owned).unwrap_or_else(|| parsed_range.1.format("%Y-%m-%d").to_string());
     let sources = match args.get("sources") {
         None | Some(Value::Null) => Source::ALL.to_vec(),
-        Some(Value::Array(values)) => values.iter().map(|v| v.as_str().ok_or_else(|| CouncilError("sources entries must be strings".into())).and_then(|s| Source::parse(s).map_err(CouncilError))).collect::<Result<Vec<_>, _>>()?,
-        _ => return Err(CouncilError("sources must be an array".into())),
+        Some(Value::Array(values)) => values.iter().map(|v| v.as_str().ok_or_else(|| AgentTeamsError("sources entries must be strings".into())).and_then(|s| Source::parse(s).map_err(AgentTeamsError))).collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(AgentTeamsError("sources must be an array".into())),
     };
-    let group_by = match optional_string("group_by")? { Some(v) => GroupBy::parse(v).map_err(CouncilError)?, None => GroupBy::Day };
+    let group_by = match optional_string("group_by")? { Some(v) => GroupBy::parse(v).map_err(AgentTeamsError)?, None => GroupBy::Day };
     let format = optional_string("format")?.unwrap_or("json");
-    if !matches!(format, "json" | "markdown") { return Err(CouncilError(format!("unknown format: {format}"))); }
-    let include_paths = match args.get("include_paths") { None | Some(Value::Null) => false, Some(Value::Bool(v)) => *v, _ => return Err(CouncilError("include_paths must be a boolean".into())) };
+    if !matches!(format, "json" | "markdown") { return Err(AgentTeamsError(format!("unknown format: {format}"))); }
+    let include_paths = match args.get("include_paths") { None | Some(Value::Null) => false, Some(Value::Bool(v)) => *v, _ => return Err(AgentTeamsError("include_paths must be a boolean".into())) };
     let limits = Limits::default();
     let mut outcomes = Vec::new();
     for source in sources {
@@ -406,7 +406,7 @@ pub fn usage_report_with_roots(args: &Value, roots: &UsageRoots) -> Result<Strin
         outcomes.push((source, outcome));
     }
     let report = usage::build_report(outcomes, parsed_range, since_text, until_text, group_by, include_paths);
-    if format == "json" { usage::render_json(&report).map_err(|e| CouncilError(e.to_string())) } else { Ok(usage::render_markdown(&report)) }
+    if format == "json" { usage::render_json(&report).map_err(|e| AgentTeamsError(e.to_string())) } else { Ok(usage::render_markdown(&report)) }
 }
 
 fn missing_home() -> ReadOutcome {
@@ -470,6 +470,8 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names.last(), Some(&"usage_report"));
+        assert!(names.contains(&"agent_teams_review"), "renamed review tool must be listed");
+        assert!(!names.contains(&"council_review"), "old tool name must not be listed");
         let usage = resp["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "usage_report").unwrap();
         assert_eq!(usage["inputSchema"]["properties"]["sources"]["items"]["enum"], json!(["claude", "codex", "agy"]));
         assert_eq!(usage["inputSchema"]["properties"]["group_by"]["enum"], json!(["day", "model", "source", "project"]));

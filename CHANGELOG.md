@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0
+
+- Rename the MCP server module `agent_teams::council` to `agent_teams::agent_teams`
+  (file `src/council.rs` is now `src/agent_teams.rs`) so file names match the project
+  name. The MCP binary stays `agent_teams_mcp` (`src/bin/agent_teams_mcp.rs`).
+- Internal names follow the project name: `AgentTeamsError` replaces `CouncilError`, and
+  the temp directory prefix is `agent-teams-codex-`.
+- Breaking: the MCP tool `council_review` is now `agent_teams_review`, and the environment
+  variable `COUNCIL_TIMEOUT` is now `AGENT_TEAMS_TIMEOUT`. Update any client config that
+  uses the old names.
+
 ## 0.9.0
 
 - `usage_report` log locations are injectable (`UsageRoots`). The default server behaviour

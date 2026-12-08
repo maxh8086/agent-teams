@@ -1,4 +1,4 @@
-use agent_teams::council::handle;
+use agent_teams::agent_teams::handle;
 use std::io::{self, BufRead, Write};
 
 fn main() -> io::Result<()> {
