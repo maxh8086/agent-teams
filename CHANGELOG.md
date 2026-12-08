@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0
+
+- New MCP tool `usage_report` reports token usage across Claude Code, Codex and
+  Antigravity (agy) from local logs. Output is JSON (default) or a markdown table, with
+  per-source coverage, totals, and groups by day, model, source, or project.
+- Readers: Claude Code JSONL (`~/.claude/projects`), Codex rollouts (`~/.codex/sessions`
+  and `archived_sessions`, including `.jsonl.zst`), and the agy usage log.
+- Antigravity calls now append one line per call to `~/.agent-teams/usage/agy.jsonl`.
+  Usage from before this release cannot be recovered.
+- Token fields: `input` is uncached input, `cached` is cache reads, `output` includes
+  thinking/reasoning, and `total` is computed as input + cached + output.
+- Reads are bounded: 10,000 files, 256 MiB per file, 5M records, and a 30 s budget per
+  call. Hitting a limit marks that source as `truncated`.
+- Output has no paths by default; `project` is the folder basename.
+- Adds the `zstd` dependency.
+
 ## 0.7.0
 
 - Antigravity backend and council critics now call `agy --output-format json`. The

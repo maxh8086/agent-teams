@@ -5,7 +5,8 @@
 //! Config (environment):
 //! - `COUNCIL_TIMEOUT`: seconds per CLI call (default 900).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
+use crate::usage::{self, GroupBy, Limits, ReadOutcome, Source};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -65,7 +66,11 @@ pub fn run_cli(
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
-        .stdin(if stdin_text.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if stdin_text.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -105,7 +110,10 @@ pub fn run_cli(
         if start.elapsed() >= limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(CouncilError(format!("timed out after {}s", limit.as_secs())));
+            return Err(CouncilError(format!(
+                "timed out after {}s",
+                limit.as_secs()
+            )));
         }
         thread::sleep(Duration::from_millis(50));
     };
@@ -190,8 +198,16 @@ pub fn antigravity_run(prompt: &str, cwd: &Path, mode: &str) -> Result<String, C
             tail(&output.stderr, 2000)
         )));
     }
-    let parsed = crate::backend::antigravity::parse_agy_json(&output.stdout)
-        .map_err(CouncilError)?;
+    let parsed =
+        crate::backend::antigravity::parse_agy_json(&output.stdout).map_err(CouncilError)?;
+    if let Some(usage) = &parsed.usage {
+        crate::usage::agy::record_call(
+            &parsed.conversation_id,
+            &cwd.to_string_lossy(),
+            "default",
+            usage,
+        );
+    }
     Ok(parsed.response)
 }
 
@@ -263,7 +279,17 @@ pub fn tool_list() -> Value {
           "inputSchema": task_schema },
         { "name": "council_review",
           "description": "Send the same material to Codex and Antigravity critics in parallel; returns both reviews.",
-          "inputSchema": material_schema("What to review (diff, plan, spec, code).") }
+          "inputSchema": material_schema("What to review (diff, plan, spec, code).") },
+        { "name": "usage_report",
+          "description": "Report token usage across Claude Code, Codex and Antigravity (agy) from local logs. Returns usage data to the calling client. Reads only ~/.claude/projects, ~/.codex/sessions, ~/.codex/archived_sessions and ~/.agent-teams/usage. Output contains no paths by default. include_paths=true is accepted and currently returns the same project basenames.",
+          "inputSchema": { "type": "object", "properties": {
+            "since": {"type":"string", "description":"YYYY-MM-DD"},
+            "until": {"type":"string", "description":"YYYY-MM-DD"},
+            "sources": {"type":"array", "items":{"type":"string", "enum":["claude","codex","agy"]}},
+            "group_by": {"type":"string", "enum":["day","model","source","project"]},
+            "format": {"type":"string", "enum":["json","markdown"]},
+            "include_paths": {"type":"boolean"}
+          } } }
     ]})
 }
 
@@ -305,18 +331,65 @@ fn call_tool_inner(name: &str, args: &Value) -> Result<String, CouncilError> {
                 let c = s.spawn(|| codex_run(&prompt, &cwd, "read-only"));
                 let a = s.spawn(|| antigravity_run(&prompt, &cwd, "plan"));
                 (
-                    c.join().unwrap_or_else(|_| Err(CouncilError("codex thread panicked".into()))),
-                    a.join().unwrap_or_else(|_| Err(CouncilError("agy thread panicked".into()))),
+                    c.join()
+                        .unwrap_or_else(|_| Err(CouncilError("codex thread panicked".into()))),
+                    a.join()
+                        .unwrap_or_else(|_| Err(CouncilError("agy thread panicked".into()))),
                 )
             });
             let section = |label: &str, r: Result<String, CouncilError>| match r {
                 Ok(text) => format!("## {label}\n{text}"),
                 Err(e) => format!("## {label}\n[unavailable] {e}"),
             };
-            Ok(format!("{}\n\n{}", section("Codex", codex), section("Antigravity", agy)))
+            Ok(format!(
+                "{}\n\n{}",
+                section("Codex", codex),
+                section("Antigravity", agy)
+            ))
         }
+        "usage_report" => usage_report(args),
         other => Err(CouncilError(format!("unknown tool: {other}"))),
     }
+}
+
+fn usage_report(args: &Value) -> Result<String, CouncilError> {
+    let optional_string = |key: &str| -> Result<Option<&str>, CouncilError> {
+        match args.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(v)) => Ok(Some(v.as_str())),
+            _ => Err(CouncilError(format!("{key} must be a string"))),
+        }
+    };
+    let since = optional_string("since")?;
+    let until = optional_string("until")?;
+    let parsed_range = usage::parse_range(since, until).map_err(CouncilError)?;
+    let since_text = since.map(str::to_owned).unwrap_or_else(|| parsed_range.0.format("%Y-%m-%d").to_string());
+    let until_text = until.map(str::to_owned).unwrap_or_else(|| parsed_range.1.format("%Y-%m-%d").to_string());
+    let sources = match args.get("sources") {
+        None | Some(Value::Null) => Source::ALL.to_vec(),
+        Some(Value::Array(values)) => values.iter().map(|v| v.as_str().ok_or_else(|| CouncilError("sources entries must be strings".into())).and_then(|s| Source::parse(s).map_err(CouncilError))).collect::<Result<Vec<_>, _>>()?,
+        _ => return Err(CouncilError("sources must be an array".into())),
+    };
+    let group_by = match optional_string("group_by")? { Some(v) => GroupBy::parse(v).map_err(CouncilError)?, None => GroupBy::Day };
+    let format = optional_string("format")?.unwrap_or("json");
+    if !matches!(format, "json" | "markdown") { return Err(CouncilError(format!("unknown format: {format}"))); }
+    let include_paths = match args.get("include_paths") { None | Some(Value::Null) => false, Some(Value::Bool(v)) => *v, _ => return Err(CouncilError("include_paths must be a boolean".into())) };
+    let limits = Limits::default();
+    let mut outcomes = Vec::new();
+    for source in sources {
+        let outcome = match source {
+            Source::Claude => match usage::claude::default_root() { Some(root) => usage::claude::read(&root, &limits, parsed_range.clone()), None => missing_home() },
+            Source::Codex => usage::codex::read(&usage::codex::default_roots(), &limits, parsed_range.clone()),
+            Source::Agy => match usage::agy::default_path() { Some(path) => usage::agy::read(&path, &limits, parsed_range.clone()), None => missing_home() },
+        };
+        outcomes.push((source, outcome));
+    }
+    let report = usage::build_report(outcomes, parsed_range, since_text, until_text, group_by, include_paths);
+    if format == "json" { usage::render_json(&report).map_err(|e| CouncilError(e.to_string())) } else { Ok(usage::render_markdown(&report)) }
+}
+
+fn missing_home() -> ReadOutcome {
+    ReadOutcome { warnings: vec!["home directory unavailable".into()], ..ReadOutcome::default() }
 }
 
 /// Handle one JSON-RPC message. Returns `None` for notifications.
@@ -334,7 +407,10 @@ pub fn handle(msg: &Value) -> Option<Value> {
         "tools/list" => tool_list(),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             call_tool(name, &args)
         }
         "ping" => json!({}),
@@ -356,14 +432,15 @@ mod tests {
 
     #[test]
     fn initialize_reports_name_and_protocol() {
-        let resp = handle(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})).unwrap();
+        let resp =
+            handle(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})).unwrap();
         assert_eq!(resp["id"], 1);
         assert_eq!(resp["result"]["protocolVersion"], PROTOCOL_VERSION);
         assert_eq!(resp["result"]["serverInfo"]["name"], SERVER_NAME);
     }
 
     #[test]
-    fn tools_list_has_five_tools() {
+    fn tools_list_includes_usage_report_schema() {
         let resp = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let names: Vec<&str> = resp["result"]["tools"]
             .as_array()
@@ -371,10 +448,23 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            names,
-            vec!["codex_critique", "codex_task", "antigravity_critique", "antigravity_task", "council_review"]
-        );
+        assert_eq!(names.last(), Some(&"usage_report"));
+        let usage = resp["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "usage_report").unwrap();
+        assert_eq!(usage["inputSchema"]["properties"]["sources"]["items"]["enum"], json!(["claude", "codex", "agy"]));
+        assert_eq!(usage["inputSchema"]["properties"]["group_by"]["enum"], json!(["day", "model", "source", "project"]));
+        assert_eq!(usage["inputSchema"]["properties"]["format"]["enum"], json!(["json", "markdown"]));
+    }
+
+    #[test]
+    fn usage_report_validates_and_returns_json() {
+        assert_eq!(call_tool("usage_report", &json!({"since":"2026-02-02", "until":"2026-02-01"}))["isError"], true);
+        assert_eq!(call_tool("usage_report", &json!({"sources":["wat"]}))["isError"], true);
+        let result = call_tool("usage_report", &json!({}));
+        assert!(result.get("isError").is_none());
+        let body = result["content"][0]["text"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(body).unwrap();
+        assert!(parsed.get("coverage").is_some());
+        assert!(parsed.get("totals").is_some());
     }
 
     #[test]
@@ -391,9 +481,15 @@ mod tests {
     #[test]
     fn missing_argument_is_tool_error() {
         let resp = handle(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call",
-            "params":{"name":"codex_critique","arguments":{"cwd":"."}}})).unwrap();
+            "params":{"name":"codex_critique","arguments":{"cwd":"."}}}))
+        .unwrap();
         assert_eq!(resp["result"]["isError"], true);
-        assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("material"));
+        assert!(
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("material")
+        );
     }
 
     #[test]
@@ -404,7 +500,11 @@ mod tests {
 
     #[test]
     fn codex_args_send_prompt_on_stdin_and_set_sandbox() {
-        let args = codex_args(Path::new("C:/repo"), "read-only", Path::new("C:/tmp/last.txt"));
+        let args = codex_args(
+            Path::new("C:/repo"),
+            "read-only",
+            Path::new("C:/tmp/last.txt"),
+        );
         assert_eq!(args[0], "exec");
         assert!(args.windows(2).any(|w| w[0] == "-s" && w[1] == "read-only"));
         assert_eq!(args.last().unwrap(), "-");
@@ -415,13 +515,22 @@ mod tests {
         let args = antigravity_args("review this", "plan");
         assert_eq!(
             args,
-            vec!["--mode", "plan", "--output-format", "json", "-p=review this"]
+            vec![
+                "--mode",
+                "plan",
+                "--output-format",
+                "json",
+                "-p=review this"
+            ]
         );
     }
 
     #[test]
     fn critic_prompt_is_prefixed() {
-        let resp = call_tool("antigravity_critique", &json!({"cwd": ".", "material": "x"}));
+        let resp = call_tool(
+            "antigravity_critique",
+            &json!({"cwd": ".", "material": "x"}),
+        );
         // Either agy is installed and returns a review, or we get a clean tool error.
         assert!(resp.get("content").is_some());
         let _ = CRITIC_PREFIX;

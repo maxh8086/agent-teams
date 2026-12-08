@@ -17,8 +17,8 @@
 //! command is denied by `agy` and its stderr reports it.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -27,7 +27,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
-use super::{send_agent_output, AgentBackend, AgentOutput, AgentSession, BackendType, SpawnConfig};
+use super::{AgentBackend, AgentOutput, AgentSession, BackendType, SpawnConfig, send_agent_output};
 use crate::{Error, Result};
 
 /// Channel buffer size for agent output events.
@@ -43,9 +43,7 @@ pub struct AntigravityBackend {
 impl AntigravityBackend {
     /// Locate the `agy` binary on `$PATH` via `which`.
     pub fn new() -> Result<Self> {
-        let path = which::which("agy").map_err(|_| Error::CliNotFound {
-            name: "agy".into(),
-        })?;
+        let path = which::which("agy").map_err(|_| Error::CliNotFound { name: "agy".into() })?;
         Ok(Self { agy_path: path })
     }
 
@@ -352,6 +350,13 @@ async fn spawn_agy_process(
     let reader_alive = alive.clone();
     let reader_name = agent_name.to_string();
     let reader_tx = output_tx;
+    let usage_cwd = config
+        .cwd
+        .as_deref()
+        .unwrap_or(std::path::Path::new("."))
+        .to_string_lossy()
+        .into_owned();
+    let usage_model = config.model.clone().unwrap_or_else(|| "default".into());
 
     // `agy --output-format json` prints one JSON document per turn, so the whole
     // stdout is read, parsed, and then emitted as one delta plus TurnComplete.
@@ -379,6 +384,12 @@ async fn spawn_agy_process(
         match parse_agy_json(&raw) {
             Ok(result) => {
                 if let Some(usage) = &result.usage {
+                    crate::usage::agy::record_call(
+                        &result.conversation_id,
+                        &usage_cwd,
+                        &usage_model,
+                        usage,
+                    );
                     info!(
                         agent = %reader_name,
                         conversation_id = %result.conversation_id,
@@ -469,7 +480,10 @@ mod tests {
         config.model = Some("gemini-2.5-pro".to_string());
         let args = AntigravityBackend::build_args(&config, "", "hi");
 
-        let pos = args.iter().position(|a| a == "--model").expect("--model present");
+        let pos = args
+            .iter()
+            .position(|a| a == "--model")
+            .expect("--model present");
         assert_eq!(args[pos + 1], "gemini-2.5-pro");
     }
 
@@ -489,7 +503,10 @@ mod tests {
     fn test_build_args_request_json_output() {
         let config = SpawnConfig::new("worker", "");
         let args = AntigravityBackend::build_args(&config, "", "hi");
-        let pos = args.iter().position(|a| a == "--output-format").expect("--output-format present");
+        let pos = args
+            .iter()
+            .position(|a| a == "--output-format")
+            .expect("--output-format present");
         assert_eq!(args[pos + 1], "json");
     }
 
