@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- `usage_report` log locations are injectable (`UsageRoots`). The default server behaviour
+  is unchanged (Claude Code, Codex and agy logs under the home directory).
+- New test reads temp fixtures through the injected roots and checks totals and that no
+  paths appear in default output. The test that read the real home directory is removed,
+  so usage tests no longer depend on local logs.
+
 ## 0.8.0
 
 - New MCP tool `usage_report` reports token usage across Claude Code, Codex and

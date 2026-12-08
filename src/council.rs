@@ -352,7 +352,28 @@ fn call_tool_inner(name: &str, args: &Value) -> Result<String, CouncilError> {
     }
 }
 
+/// Where usage_report looks for logs. Tests inject temp folders; the server uses the defaults.
+pub struct UsageRoots {
+    pub claude: Option<std::path::PathBuf>,
+    pub codex: Vec<std::path::PathBuf>,
+    pub agy: Option<std::path::PathBuf>,
+}
+
+impl UsageRoots {
+    pub fn home_defaults() -> Self {
+        Self {
+            claude: usage::claude::default_root(),
+            codex: usage::codex::default_roots(),
+            agy: usage::agy::default_path(),
+        }
+    }
+}
+
 fn usage_report(args: &Value) -> Result<String, CouncilError> {
+    usage_report_with_roots(args, &UsageRoots::home_defaults())
+}
+
+pub fn usage_report_with_roots(args: &Value, roots: &UsageRoots) -> Result<String, CouncilError> {
     let optional_string = |key: &str| -> Result<Option<&str>, CouncilError> {
         match args.get(key) {
             None | Some(Value::Null) => Ok(None),
@@ -378,9 +399,9 @@ fn usage_report(args: &Value) -> Result<String, CouncilError> {
     let mut outcomes = Vec::new();
     for source in sources {
         let outcome = match source {
-            Source::Claude => match usage::claude::default_root() { Some(root) => usage::claude::read(&root, &limits, parsed_range.clone()), None => missing_home() },
-            Source::Codex => usage::codex::read(&usage::codex::default_roots(), &limits, parsed_range.clone()),
-            Source::Agy => match usage::agy::default_path() { Some(path) => usage::agy::read(&path, &limits, parsed_range.clone()), None => missing_home() },
+            Source::Claude => match &roots.claude { Some(root) => usage::claude::read(root, &limits, parsed_range.clone()), None => missing_home() },
+            Source::Codex => usage::codex::read(&roots.codex, &limits, parsed_range.clone()),
+            Source::Agy => match &roots.agy { Some(path) => usage::agy::read(path, &limits, parsed_range.clone()), None => missing_home() },
         };
         outcomes.push((source, outcome));
     }
@@ -459,12 +480,47 @@ mod tests {
     fn usage_report_validates_and_returns_json() {
         assert_eq!(call_tool("usage_report", &json!({"since":"2026-02-02", "until":"2026-02-01"}))["isError"], true);
         assert_eq!(call_tool("usage_report", &json!({"sources":["wat"]}))["isError"], true);
-        let result = call_tool("usage_report", &json!({}));
-        assert!(result.get("isError").is_none());
-        let body = result["content"][0]["text"].as_str().unwrap();
-        let parsed: Value = serde_json::from_str(body).unwrap();
-        assert!(parsed.get("coverage").is_some());
-        assert!(parsed.get("totals").is_some());
+        assert_eq!(call_tool("usage_report", &json!({"format":"xml"}))["isError"], true);
+    }
+
+    #[test]
+    fn usage_report_reads_injected_roots_and_hides_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude_root = dir.path().join("claude");
+        std::fs::create_dir_all(&claude_root).unwrap();
+        std::fs::write(
+            claude_root.join("session.jsonl"),
+            concat!(
+                r#"{"type":"assistant","timestamp":"2026-02-01T10:00:00Z","cwd":"C:/work/demo","requestId":"r1","message":{"id":"m1","model":"claude-x","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":2}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let agy_path = dir.path().join("agy.jsonl");
+        std::fs::write(
+            &agy_path,
+            concat!(
+                r#"{"ts":"2026-02-01T11:00:00Z","call_id":"c1","conversation_id":"conv","project":"demo","model":"default","input_tokens":7,"output_tokens":3,"thinking_tokens":0,"cache_read_tokens":1}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let roots = UsageRoots {
+            claude: Some(claude_root),
+            codex: vec![dir.path().join("no-codex-here")],
+            agy: Some(agy_path),
+        };
+        let args = json!({"since": "2026-02-01", "until": "2026-02-01", "group_by": "source"});
+        let body = usage_report_with_roots(&args, &roots).unwrap();
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["totals"]["calls"], 2);
+        assert_eq!(parsed["totals"]["input"], 17);
+        assert_eq!(parsed["totals"]["cached"], 3);
+        assert_eq!(parsed["totals"]["output"], 8);
+        assert_eq!(parsed["totals"]["total"], 28);
+        assert_eq!(parsed["coverage"]["sources"]["codex"]["status"], "no_data");
+        assert!(!body.contains("C:/work"), "paths must not appear in default output");
+        assert!(!body.contains(dir.path().to_string_lossy().as_ref()), "temp paths must not leak");
     }
 
     #[test]
